@@ -1,0 +1,44 @@
+@import 'tailwindcss';
+
+/* Dark mode is controlled by a "dark" class on <html> (persisted by the Zustand store). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens of the TaskFlow design system. */
+@theme {
+  --color-brand-50: #eef4ff;
+  --color-brand-100: #dbe6fe;
+  --color-brand-500: #3b6ef5;
+  --color-brand-600: #2753d8;
+  --color-brand-700: #1f42ad;
+  --color-success-600: #15803d;
+  --color-warning-600: #b45309;
+  --color-danger-600: #b91c1c;
+  --radius-card: 0.75rem;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+html {
+  color-scheme: light;
+}
+html.dark {
+  color-scheme: dark;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+}
+
+/* Visible keyboard focus everywhere (accessibility). */
+:focus-visible {
+  outline: 3px solid var(--color-brand-500);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
