@@ -1,0 +1,46 @@
+{
+  "name": "taskflow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TaskFlow - project management web application (Web Programming, seventh semester)",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "build": "next build",
+    "start": "NODE_ENV=production node server.mjs",
+    "db:init": "node --env-file=.env db/init.mjs",
+    "test": "node --test \"tests/unit/*.test.mjs\"",
+    "test:api": "node --env-file=.env --test \"tests/api/*.test.mjs\"",
+    "grpc:server": "node --env-file=.env grpc/server.mjs",
+    "grpc:client": "node grpc/client.mjs",
+    "soap:client": "node soap/client.mjs",
+    "jamstack:build": "node jamstack/build.mjs",
+    "jamstack:serve": "node jamstack/serve.mjs",
+    "webhook:send": "node scripts/send-webhook.mjs"
+  },
+  "engines": {
+    "node": ">=20.9"
+  },
+  "dependencies": {
+    "@chakra-ui/react": "^3.38.0",
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
+    "@mui/material": "^9.6.0",
+    "@tanstack/react-query": "^5.108.4",
+    "formik": "^2.4.9",
+    "graphql": "^17.1.0",
+    "next": "^16.4.6",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-hook-form": "^7.92.0",
+    "ws": "^8.23.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}
