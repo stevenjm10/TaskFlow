@@ -1,0 +1,167 @@
+# TaskFlow
+
+Project management web application built with **Next.js (App Router)** and **React** for the Web Programming course (seventh semester), Universidad Central del Ecuador.
+
+Teams create projects, split them into tasks, assign people, follow their status and receive real-time notifications.
+
+**Team:** Joel Paredes · Jhon Avila · Julian Paredes · Steven Morales
+
+## Features
+
+| Area | Implementation |
+|---|---|
+| Authentication | Login / sign-out, server-side sessions in an HttpOnly cookie, scrypt password hashing |
+| Authorization | Two roles: `admin` (users, delete projects) and `member` |
+| CRUD | Users, projects and tasks (related entities) persisted in PostgreSQL |
+| Forms | React Hook Form (login, project, task) and Formik (new user), with client and server validation |
+| Search | Text search, status/priority filters and pagination |
+| Dashboard | SSR panel with summary indicators |
+| Real time | WebSocket notifications (`/ws`) for project and task changes |
+| Rendering | SSR, SSG, ISR, CSR and a Jamstack module |
+| Communication | REST, WebSocket, Webhook, GraphQL, gRPC and SOAP |
+| UI/UX | Tailwind CSS, mobile-first responsive layout, persistent dark mode, design-system components, accessibility |
+| Assistant | Rule-based priority suggestion for tasks (documented prototype) |
+
+## Technologies
+
+Next.js 16 · React 19 · TanStack Query · Zustand · React Hook Form · Formik · Tailwind CSS 4 · Chakra UI · Material UI · PostgreSQL 16 (`pg`) · `ws` · `graphql` · `@grpc/grpc-js` · Docker Compose · Node.js test runner
+
+## Requirements
+
+- Node.js 20.9 or newer
+- Docker (for PostgreSQL), or an existing PostgreSQL 16 server
+
+## Getting started
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Configure the environment (edit every "change-me" value)
+cp .env.example .env
+
+# 3. Start PostgreSQL
+docker compose up -d
+
+# 4. Create the schema and the initial data (admin and member users)
+npm run db:init
+
+# 5. Build and start (the database must be running during the build: /reports is prerendered)
+npm run build
+npm start
+```
+
+Open http://localhost:3000 and sign in with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` (administrator) or `SEED_MEMBER_EMAIL` / `SEED_MEMBER_PASSWORD` (member) from your `.env`.
+
+Development mode: `npm run dev`.
+
+## Pages and rendering strategies
+
+| Route | Strategy | Where / when it is generated |
+|---|---|---|
+| `/about` | SSG | `dynamic = 'force-static'`; built once by `next build` |
+| `/reports` | ISR | `revalidate = 30`; prerendered at build time, regenerated in the background |
+| `/dashboard` | SSR | Rendered on the server on every request with data queried from PostgreSQL |
+| `/projects`, `/projects/[id]`, `/users` | CSR | Data requested from the browser with TanStack Query |
+| `jamstack/` | Jamstack | Prebuilt static HTML + browser call to `/api/public/stats`, served by a separate static server |
+| `/demos/chakra`, `/demos/mui` | CSR | Chakra UI and Material UI demonstration modules |
+
+The project uses the **App Router** (`src/app`): pages are Server Components by default, `'use client'` marks interactive screens, and the rendering mode is chosen with route segment options (`dynamic`, `revalidate`) instead of the Pages Router functions `getServerSideProps` / `getStaticProps`.
+
+## REST API
+
+| Method | Endpoint | Access |
+|---|---|---|
+| POST | `/api/auth/login`, `/api/auth/logout` | Public / session |
+| GET | `/api/auth/me`, `/api/dashboard` | Session |
+| GET, POST | `/api/projects?q=&status=&page=&pageSize=` | Session |
+| GET, PUT, DELETE | `/api/projects/:id` | PUT: owner or admin · DELETE: admin |
+| GET, POST | `/api/tasks?projectId=&q=&status=&priority=&page=` | Session |
+| GET, PUT, DELETE | `/api/tasks/:id` | DELETE: project owner or admin |
+| GET, POST | `/api/users` | GET: session (members only get id and name) · POST: admin |
+| PUT, DELETE | `/api/users/:id` | Admin |
+| GET | `/api/public/stats` | Public, CORS limited to `JAMSTACK_ORIGIN` |
+| POST | `/api/ai/suggest` | Session |
+
+Errors always use the format `{ "error": { "code", "message", "details" } }`.
+
+## Communication modules
+
+**WebSocket** – the custom server (`server.mjs`) accepts connections at `/ws` only with a valid session cookie and broadcasts `project.*` and `task.*` events. The browser shows them in the notification bell and refreshes its data.
+
+**Webhook** – `POST /api/webhooks/git` receives `push` events from a Git provider. It checks the HMAC-SHA256 signature (`X-Webhook-Signature-256`), the event type and the delivery id (replays are ignored), and closes every task referenced as `closes #<id>` or `fixes #<id>` in the commit messages.
+
+```bash
+npm run webhook:send -- "Finish home page, closes #2"
+```
+
+**GraphQL** – `POST /api/graphql` (session required). Schema in `src/lib/graphql-schema.js`.
+
+```graphql
+query { projects(status: "active") { name progress tasks { id title status } } }
+mutation { createTask(projectId: 1, title: "Write tests", priority: "high") { id title status } }
+```
+
+**gRPC** – independent demonstration between two services that share `grpc/proto/taskstats.proto`: the stats service (`grpc/server.mjs`, reads PostgreSQL) and the report service (`grpc/client.mjs`). It includes a unary call and a server-streaming call.
+
+```bash
+npm run grpc:server          # terminal 1
+npm run grpc:client -- 1     # terminal 2
+```
+
+**SOAP** – `ProjectStatusService` with the operation `GetProjectStatus`. The WSDL contract is at `GET /api/soap/project-status?wsdl`; requests need the `X-API-Key` header (`SOAP_API_KEY`).
+
+```bash
+npm run soap:client -- 1
+```
+
+**Jamstack** – `jamstack/build.mjs` fetches data from the API once and writes a static site to `jamstack/dist`; `jamstack/serve.mjs` serves it on another origin (port 4000), where a button calls the API directly (CORS).
+
+```bash
+npm run jamstack:build
+npm run jamstack:serve       # http://localhost:4000
+```
+
+## Security (OWASP)
+
+| Control | Implementation |
+|---|---|
+| Input validation | `src/lib/validation.js` runs on the server for every write |
+| Authentication | scrypt hashes, random session tokens stored as SHA-256, HttpOnly + SameSite=Lax cookie, expiry, server-side logout |
+| Authorization | `requireUser(roles)` and ownership checks in each route handler; admin-only pages |
+| Injection | Parameterized queries only (`$1`, `$2`…), whitelisted columns for updates; DTDs rejected in SOAP |
+| Information protection | Secrets in `.env` (never committed), password hashes never returned, members get minimal user data |
+| Error handling | Central `handler()` returns clean JSON; internal errors are logged with a request id only |
+| Browser/API | Origin check against CSRF, CORS only for the Jamstack origin, security headers, signed webhook |
+| Dependencies | `npm audit` reviewed (0 known vulnerabilities at delivery) |
+
+## Assistant (AI-assisted interface)
+
+The task form includes a **Suggest** button that proposes a priority with its reasons. It is a transparent rule-based prototype (`src/lib/ai-assistant.js`), not a machine-learning model. Limitations: it only understands English keywords, does not learn from past data, cannot judge real effort or context, and its output is only a suggestion that the user must confirm.
+
+## Tests
+
+```bash
+npm test             # unit tests (validation, hashing, webhook signature, SOAP parser, assistant)
+npm run test:api     # integration tests; the server must be running (npm start) with a seeded database
+npm audit
+```
+
+## Project structure
+
+```
+TaskFlow/
+├── compose.yaml            # PostgreSQL container
+├── server.mjs              # Custom Next.js server + WebSocket
+├── db/                     # schema.sql and init (seed) script
+├── src/
+│   ├── app/                # App Router pages and API route handlers
+│   ├── components/         # Design system (ui/), shell, forms
+│   ├── lib/                # db, sessions, validation, data access, GraphQL, SOAP, webhook
+│   └── store/              # Zustand global store
+├── grpc/                   # gRPC demo (proto, server, client)
+├── soap/                   # SOAP client
+├── jamstack/               # Jamstack module (build + static server)
+├── scripts/                # Webhook sender
+└── tests/                  # unit/ and api/ tests
+```
