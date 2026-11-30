@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TaskFlow · Public progress board</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main>
+      <h1>TaskFlow public progress board</h1>
+      <p class="muted">
+        Jamstack module: this HTML was <strong>prebuilt</strong> at <time>{{BUILT_AT}}</time> with data from the
+        TaskFlow API. It is served by an independent static server and can refresh the data directly from the API.
+      </p>
+      <button id="refresh" type="button">Refresh live data from the API</button>
+      <p id="status" class="muted" aria-live="polite">Showing prebuilt data.</p>
+      <table>
+        <caption>Progress by project</caption>
+        <thead>
+          <tr><th scope="col">Project</th><th scope="col">Status</th><th scope="col">Tasks done</th><th scope="col">Progress</th></tr>
+        </thead>
+        <tbody id="rows">
+{{ROWS}}
+        </tbody>
+      </table>
+    </main>
+    <script>window.TASKFLOW_API = '{{API_URL}}';</script>
+    <script src="app.js"></script>
+  </body>
+</html>

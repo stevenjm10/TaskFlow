@@ -1,0 +1,26 @@
+// Contract shared by the two services of the gRPC demonstration.
+syntax = "proto3";
+
+package taskflow;
+
+service TaskStats {
+  // Unary call: statistics of one project.
+  rpc GetProjectStats (ProjectRequest) returns (ProjectStats);
+  // Server streaming: statistics of every project, one message per project.
+  rpc ListProjectStats (Empty) returns (stream ProjectStats);
+}
+
+message Empty {}
+
+message ProjectRequest {
+  int32 project_id = 1;
+}
+
+message ProjectStats {
+  int32 id = 1;
+  string name = 2;
+  string status = 3;
+  int32 total_tasks = 4;
+  int32 done_tasks = 5;
+  int32 progress = 6;
+}
