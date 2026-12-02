@@ -16,7 +16,9 @@
     "soap:client": "node soap/client.mjs",
     "jamstack:build": "node jamstack/build.mjs",
     "jamstack:serve": "node jamstack/serve.mjs",
-    "webhook:send": "node scripts/send-webhook.mjs"
+    "webhook:send": "node scripts/send-webhook.mjs",
+    "docker:push:qa": "node --env-file=.env scripts/docker-push.mjs qa",
+    "docker:push:prod": "node --env-file=.env scripts/docker-push.mjs prod"
   },
   "engines": {
     "node": ">=20.9"
