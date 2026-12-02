@@ -1,6 +1,7 @@
 'use client';
-// Opens the WebSocket (/ws), stores incoming notifications in Zustand and
-// invalidates the TanStack Query cache so every screen shows fresh data.
+// Opens the WebSocket (/ws) with a short-lived token, stores incoming notifications in
+// Zustand and invalidates the TanStack Query cache so every screen shows fresh data.
+// Falls back to periodic refresh when the WebSocket cannot be reached.
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
@@ -25,14 +26,43 @@ export default function RealtimeConnection() {
     let socket;
     let retry = 0;
     let timer;
+    let pollTimer;
     let closed = false;
 
-    function connect() {
-      const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      socket = new WebSocket(`${protocol}://${window.location.host}/ws`);
+    function refreshData() {
+      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      router.refresh();
+    }
+
+    // Fallback when the WebSocket is not reachable (e.g. no HTTPS listener on the
+    // load balancer): refresh the data periodically instead of in real time.
+    function startPolling() {
+      if (pollTimer) return;
+      setConnection('polling');
+      pollTimer = setInterval(refreshData, 15_000);
+    }
+
+    async function connect() {
+      let target;
+      try {
+        const res = await fetch('/api/realtime/token', { credentials: 'same-origin', cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const { token, url } = await res.json();
+        const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+        const base = url || `${protocol}://${window.location.host}/ws`;
+        target = `${base}?token=${encodeURIComponent(token)}`;
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      if (closed) return;
+      socket = new WebSocket(target);
       setConnection('connecting');
       socket.onopen = () => {
         retry = 0;
+        clearInterval(pollTimer);
+        pollTimer = null;
         setConnection('online');
       };
       socket.onmessage = (message) => {
@@ -49,22 +79,27 @@ export default function RealtimeConnection() {
           text: `${p.title || p.name || ''}${p.status ? ` → ${p.status.replace('_', ' ')}` : ''}${p.by ? ` (by ${p.by})` : ''}`,
           at: event.at,
         });
-        queryClient.invalidateQueries({ queryKey: event.type.startsWith('task') ? ['tasks'] : ['projects'] });
-        if (event.type.startsWith('task')) queryClient.invalidateQueries({ queryKey: ['projects'] });
-        router.refresh(); // refreshes server-rendered data (SSR dashboard)
+        refreshData();
       };
       socket.onclose = () => {
-        setConnection('offline');
         if (closed) return;
-        retry += 1;
-        timer = setTimeout(connect, Math.min(30_000, 1000 * 2 ** retry));
+        setConnection('offline');
+        scheduleReconnect();
       };
+    }
+
+    function scheduleReconnect() {
+      if (closed) return;
+      retry += 1;
+      if (retry >= 3) startPolling();
+      timer = setTimeout(connect, Math.min(30_000, 1000 * 2 ** retry));
     }
 
     connect();
     return () => {
       closed = true;
       clearTimeout(timer);
+      clearInterval(pollTimer);
       socket?.close();
     };
   }, [queryClient, router, addNotification, setConnection]);

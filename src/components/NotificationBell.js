@@ -20,7 +20,7 @@ export default function NotificationBell() {
         <span aria-hidden="true">🔔</span>
         <span
           aria-hidden="true"
-          className={`absolute bottom-1 left-1 size-2 rounded-full ${connection === 'online' ? 'bg-green-500' : 'bg-slate-400'}`}
+          className={`absolute bottom-1 left-1 size-2 rounded-full ${connection === 'online' ? 'bg-green-500' : connection === 'polling' ? 'bg-amber-500' : 'bg-slate-400'}`}
         />
         {unread > 0 && (
           <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 rounded-full bg-danger-600 px-1.5 text-xs text-white">
