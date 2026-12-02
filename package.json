@@ -19,7 +19,8 @@
     "jamstack:serve": "node jamstack/serve.mjs",
     "webhook:send": "node scripts/send-webhook.mjs",
     "docker:push:qa": "node --env-file=.env scripts/docker-push.mjs qa",
-    "docker:push:prod": "node --env-file=.env scripts/docker-push.mjs prod"
+    "docker:push:prod": "node --env-file=.env scripts/docker-push.mjs prod",
+    "lint:commits": "node scripts/check-commits.mjs"
   },
   "engines": {
     "node": ">=20.9"
