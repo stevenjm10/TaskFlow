@@ -29,7 +29,7 @@ Next.js 16 · React 19 · TanStack Query · Zustand · React Hook Form · Formik
 ## Requirements
 
 - Node.js 20.9 or newer
-- Docker (for PostgreSQL), or an existing PostgreSQL 16 server
+- Docker (for PostgreSQL or the whole stack), or an existing PostgreSQL 16 server
 
 ## Getting started
 
@@ -54,6 +54,68 @@ npm start
 Open http://localhost:3000 and sign in with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` (administrator) or `SEED_MEMBER_EMAIL` / `SEED_MEMBER_PASSWORD` (member) from your `.env`.
 
 Development mode: `npm run dev`.
+
+## Run with Docker
+
+The whole stack (application + PostgreSQL) runs with Docker Compose. Only Docker is needed; Node.js is not.
+
+```bash
+cp .env.example .env          # edit every "change-me" value
+docker compose up -d --build  # builds the image and starts both containers
+docker compose ps             # both services should become "healthy"
+docker compose logs -f app    # follow the application log
+```
+
+Open http://localhost:3000. The ports are published only on `127.0.0.1`; set `APP_PORT` or `POSTGRES_PORT` in `.env` if 3000 or 5432 are already in use.
+
+What happens when the `app` container starts (`docker/entrypoint.sh`):
+
+1. Compose waits until the database health check passes (`depends_on: condition: service_healthy`).
+2. `db/init.mjs` applies the schema and, only on an empty database, inserts the seed data in one transaction. A PostgreSQL advisory lock makes instances that start at the same time take turns.
+3. `exec node server.mjs` replaces the shell, so Node.js runs as PID 1 and receives the stop signal from Docker.
+
+### Image
+
+The `Dockerfile` is a multi-stage build on `node:22-alpine`:
+
+| Stage | Purpose |
+|---|---|
+| `deps` | Installs all dependencies with `npm ci` (cached while `package-lock.json` does not change) |
+| `build` | Runs `next build`; `/reports` is prerendered without a database |
+| `runtime` | Production dependencies and the build output only; runs as the non-root `node` user |
+
+`.dockerignore` keeps `.env`, `node_modules`, `.next`, `.git` and the tests out of the image, so no secret is ever copied into it. Secrets are passed at run time with `env_file`.
+
+### Health check
+
+`GET /api/health` runs `SELECT 1` against PostgreSQL with a 2-second timeout:
+
+| Status | Body |
+|---|---|
+| 200 | `{"status":"ok","database":"up","checkedAt":"..."}` |
+| 503 | `{"status":"error","database":"down"}` |
+
+The image `HEALTHCHECK` and the load balancer target group use this endpoint to stop sending traffic to an unhealthy instance.
+
+### Several instances
+
+Real-time events travel through PostgreSQL `LISTEN/NOTIFY` (`src/lib/events.js`): a change saved on one instance reaches the WebSocket clients of every instance behind the load balancer.
+
+### Publish to Docker Hub
+
+```bash
+docker login
+npm run docker:push:qa     # <DOCKER_IMAGE>:qa and <DOCKER_IMAGE>:<commit>
+npm run docker:push:prod   # only after the release is approved
+```
+
+Set `DOCKER_IMAGE=<docker-hub-user>/taskflow` in `.env`. The script refuses to run with uncommitted changes, so the `<commit>` tag always matches the code inside the image. The image is built for `linux/amd64` (AWS EC2). On Windows PowerShell, use `npm.cmd` if script execution is disabled.
+
+A server only needs to pull and run the image:
+
+```bash
+docker pull <docker-hub-user>/taskflow:qa
+```
 
 ## Pages and rendering strategies
 
@@ -151,7 +213,9 @@ npm audit
 
 ```
 TaskFlow/
-├── compose.yaml            # PostgreSQL container
+├── compose.yaml            # PostgreSQL + application containers
+├── Dockerfile              # Multi-stage production image
+├── docker/                 # Container entrypoint (schema, seed, start)
 ├── server.mjs              # Custom Next.js server + WebSocket
 ├── db/                     # schema.sql and init (seed) script
 ├── src/
@@ -162,6 +226,6 @@ TaskFlow/
 ├── grpc/                   # gRPC demo (proto, server, client)
 ├── soap/                   # SOAP client
 ├── jamstack/               # Jamstack module (build + static server)
-├── scripts/                # Webhook sender
+├── scripts/                # Webhook sender, Docker Hub push
 └── tests/                  # unit/ and api/ tests
 ```
