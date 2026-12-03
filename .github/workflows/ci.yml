@@ -1,0 +1,104 @@
+# Continuous integration: runs on every pull request into qa or main, and before
+# every deployment (cd.yml calls this workflow). Steps that depend on scripts other
+# branches add (lint:commits, build-storybook) run as soon as those scripts exist.
+name: CI
+
+on:
+  pull_request:
+    branches: [qa, main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    # Throwaway PostgreSQL used by the build (/reports is prerendered) and the API tests.
+    # The password only exists inside this runner; it is not a secret.
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: taskflow
+          POSTGRES_USER: taskflow
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U taskflow -d taskflow"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+
+    steps:
+      - name: Check out the code (full history for the commit check)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check commit messages (Conventional Commits)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: npm run lint:commits --if-present -- "origin/$BASE_REF"
+
+      - name: Lint (ESLint, 0 errors and 0 warnings)
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Known vulnerabilities (npm audit)
+        run: npm audit --audit-level=high
+
+      - name: Build Storybook
+        run: npm run build-storybook --if-present
+
+      # Same variables as .env.example; every "change-me" value is replaced with a CI-only value.
+      - name: Create the CI environment file
+        run: sed 's/change-me/ci-only/g' .env.example > .env
+
+      - name: Create the database schema and seed data
+        run: npm run db:init
+
+      - name: Production build
+        run: npm run build
+
+      - name: Start the application
+        run: |
+          nohup npm start > server.log 2>&1 &
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/auth/me || true)
+            if [ "$code" != "000" ]; then echo "Server is up (HTTP $code)"; exit 0; fi
+            sleep 2
+          done
+          echo "The server did not start in 120 seconds"
+          cat server.log
+          exit 1
+
+      - name: API integration tests
+        run: npm run test:api
+
+      - name: Show the server log
+        if: failure()
+        run: cat server.log || true
