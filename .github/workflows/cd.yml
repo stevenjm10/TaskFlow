@@ -1,0 +1,126 @@
+# Continuous delivery: after a merge into qa (QA) or main (production) it
+#   1. runs the same checks as CI,
+#   2. builds the image and pushes it to Docker Hub with scripts/docker-push.mjs
+#      (the same script as npm run docker:push:qa / docker:push:prod),
+#   3. refreshes the instances of the Auto Scaling group of the AWS stack,
+#   4. checks /api/health through API Gateway (AppUrl output of the stack).
+#
+# Required repository (or environment) secrets:
+#   DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN (only for temporary credentials)
+# Optional repository variables:
+#   DOCKER_IMAGE (default <DOCKERHUB_USERNAME>/taskflow), AWS_REGION (default us-east-1)
+name: CD
+
+on:
+  push:
+    branches: [qa, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment per environment at a time; a running deployment is never cancelled.
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: CI checks
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy to ${{ github.ref_name == 'main' && 'production' || 'QA' }}
+    needs: checks
+    if: github.ref_name == 'qa' || github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ github.ref_name == 'main' && 'production' || 'qa' }}
+    env:
+      # qa -> stack taskflow-qa and tag :qa · main -> stack taskflow-prod and tag :prod
+      TARGET: ${{ github.ref_name == 'main' && 'prod' || 'qa' }}
+      STACK_NAME: ${{ github.ref_name == 'main' && 'taskflow-prod' || 'taskflow-qa' }}
+      DOCKER_IMAGE: ${{ vars.DOCKER_IMAGE || format('{0}/taskflow', secrets.DOCKERHUB_USERNAME) }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Pushes <image>:<qa|prod> and <image>:<short commit>.
+      - name: Build and push the image to Docker Hub
+        run: node scripts/docker-push.mjs "$TARGET"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # New instances pull the image again when they start, so a rolling instance
+      # refresh deploys the image that was just pushed without downtime.
+      - name: Refresh the instances of the Auto Scaling group
+        run: |
+          ASG=$(aws cloudformation describe-stack-resources --stack-name "$STACK_NAME" \
+            --query "StackResources[?ResourceType=='AWS::AutoScaling::AutoScalingGroup'].PhysicalResourceId | [0]" \
+            --output text)
+          if [ -z "$ASG" ] || [ "$ASG" = "None" ]; then
+            echo "No Auto Scaling group found in stack $STACK_NAME"
+            exit 1
+          fi
+          echo "Auto Scaling group: $ASG"
+
+          REFRESH_ID=$(aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG" \
+            --preferences '{"MinHealthyPercentage":50,"InstanceWarmup":120}' \
+            --query InstanceRefreshId --output text)
+          echo "Instance refresh: $REFRESH_ID"
+
+          for i in $(seq 1 80); do
+            STATUS=$(aws autoscaling describe-instance-refreshes --auto-scaling-group-name "$ASG" \
+              --instance-refresh-ids "$REFRESH_ID" \
+              --query 'InstanceRefreshes[0].[Status,PercentageComplete]' --output text)
+            echo "$(date -u +%H:%M:%S) $STATUS"
+            case "$STATUS" in
+              Successful*) exit 0 ;;
+              Failed*|Cancelled*|RollbackSuccessful*|RollbackFailed*) exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "The instance refresh did not finish in 40 minutes"
+          exit 1
+
+      - name: Health check through API Gateway
+        run: |
+          APP_URL=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+            --query "Stacks[0].Outputs[?OutputKey=='AppUrl'].OutputValue | [0]" --output text)
+          if [ -z "$APP_URL" ] || [ "$APP_URL" = "None" ]; then
+            echo "Output AppUrl not found in stack $STACK_NAME"
+            exit 1
+          fi
+          echo "Checking ${APP_URL%/}/api/health"
+          BODY=$(curl -fsS --retry 10 --retry-delay 15 --retry-all-errors "${APP_URL%/}/api/health")
+          echo "$BODY"
+          echo "$BODY" | grep -q '"status":"ok"'
+
+      - name: Summary
+        if: success()
+        run: |
+          {
+            echo "### Deployed to $STACK_NAME"
+            echo "- Image: \`$DOCKER_IMAGE:$TARGET\` and \`$DOCKER_IMAGE:$(git rev-parse --short HEAD)\`"
+            echo "- Commit: \`$GITHUB_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
