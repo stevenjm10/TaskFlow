@@ -12,6 +12,8 @@
     "db:init": "node --env-file=.env db/init.mjs",
     "test": "node --test \"tests/unit/*.test.mjs\"",
     "test:api": "node --env-file=.env --test \"tests/api/*.test.mjs\"",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build",
     "grpc:server": "node --env-file=.env grpc/server.mjs",
     "grpc:client": "node grpc/client.mjs",
     "soap:client": "node soap/client.mjs",
@@ -43,9 +45,15 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@storybook/addon-a11y": "^10.1.0",
+    "@storybook/addon-docs": "^10.1.0",
+    "@storybook/addon-themes": "^10.1.0",
+    "@storybook/nextjs-vite": "^10.1.0",
     "@tailwindcss/postcss": "^4.3.5",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.4.6",
-    "tailwindcss": "^4.3.5"
+    "storybook": "^10.1.0",
+    "tailwindcss": "^4.3.5",
+    "vite": "^7.2.0"
   }
 }
