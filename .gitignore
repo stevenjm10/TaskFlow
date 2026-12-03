@@ -6,3 +6,4 @@ jamstack/dist/
 .env.local
 *.log
 .DS_Store
+storybook-static/

@@ -9,6 +9,7 @@
 node_modules
 .next
 jamstack/dist
+storybook-static
 
 # Not needed to run the application.
 .git
