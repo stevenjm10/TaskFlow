@@ -18,6 +18,17 @@ const config = {
   core: {
     disableTelemetry: true,
   },
+  // The project writes JSX in .js files (Next.js convention). Vite's dev-server dependency
+  // scan uses esbuild with the "js" loader by default and fails on JSX, so it is told to
+  // parse .js files as JSX. The production build (build-storybook) is not affected.
+  async viteFinal(viteConfig) {
+    const { mergeConfig } = await import('vite');
+    return mergeConfig(viteConfig, {
+      optimizeDeps: {
+        esbuildOptions: { loader: { '.js': 'jsx' } },
+      },
+    });
+  },
 };
 
 export default config;
