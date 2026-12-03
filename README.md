@@ -139,6 +139,41 @@ npm run jamstack:serve       # http://localhost:4000
 
 The task form includes a **Suggest** button that proposes a priority with its reasons. It is a transparent rule-based prototype (`src/lib/ai-assistant.js`), not a machine-learning model. Limitations: it only understands English keywords, does not learn from past data, cannot judge real effort or context, and its output is only a suggestion that the user must confirm.
 
+## Code quality, CI/CD and environments
+
+**Lint** – ESLint 9 with the official Next.js rules (`eslint-config-next`, core web vitals: React, Hooks, accessibility and import rules), configured in `eslint.config.mjs`. The command fails on any error or warning:
+
+```bash
+npm run lint
+```
+
+**Environments**
+
+| Environment | Branch | Where it runs | Docker Hub tag |
+|---|---|---|---|
+| Local | `feature/*`, `fix/*`, `ci/*`, `docs/*` | Each member's computer (`npm run dev` or Docker Compose) | `local` |
+| QA | `qa` | AWS stack `taskflow-qa`: API Gateway → load balancer → Auto Scaling (EC2 + Docker) → RDS PostgreSQL | `qa` + commit |
+| Production | `main` | AWS stack `taskflow-prod`, same architecture | `prod` + commit |
+
+**CI** (`.github/workflows/ci.yml`) runs on every pull request into `qa` or `main`:
+
+1. Commit messages (Conventional Commits, `npm run lint:commits`)
+2. Lint (`npm run lint`)
+3. Unit tests (`npm test`)
+4. Known vulnerabilities (`npm audit --audit-level=high`)
+5. Storybook build (`npm run build-storybook`)
+6. Production build against a temporary PostgreSQL 16
+7. API integration tests against the running application (`npm run test:api`)
+
+**CD** (`.github/workflows/cd.yml`) runs after every merge into `qa` (QA) or `main` (production): it repeats the CI checks, builds the image and pushes it to Docker Hub with `scripts/docker-push.mjs`, refreshes the instances of the stack's Auto Scaling group and checks `/api/health` through API Gateway. It needs the repository secrets `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` for temporary credentials); the variables `DOCKER_IMAGE` and `AWS_REGION` are optional. Without GitHub Actions the same steps run by hand, as described in the deployment checklist.
+
+**Checklists**
+
+- [`docs/QA_CHECKLIST.md`](docs/QA_CHECKLIST.md) – run after every deployment to QA and signed before the pull request `qa` → `main`.
+- [`docs/DEPLOYMENT_CHECKLIST.md`](docs/DEPLOYMENT_CHECKLIST.md) – completed for QA and for production on every release, including the manual fallback and the rollback.
+
+The branch rules and the commit format are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## Tests
 
 ```bash
