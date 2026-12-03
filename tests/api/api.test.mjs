@@ -149,6 +149,20 @@ test('invalid input is rejected by the server with field details', async () => {
   assert.ok(error.details.name && error.details.status);
 });
 
+test('a duplicated e-mail returns 409 with the error on the email field', async () => {
+  const email = process.env.SEED_MEMBER_EMAIL;
+  const res = await call(admin, '/api/users', {
+    method: 'POST',
+    body: { name: 'Duplicated Person', email, role: 'member', password: 'TestPass1234' },
+  });
+  assert.equal(res.status, 409);
+  const text = await res.text();
+  const { error } = JSON.parse(text);
+  assert.equal(error.code, 'CONFLICT');
+  assert.ok(error.details?.email, 'details.email lets the form show the error on the field');
+  assert.ok(!text.includes(email), 'the duplicated value is not sent back');
+});
+
 test('malformed JSON and unknown ids return controlled errors without stack traces', async () => {
   const res = await call(admin, '/api/projects', { method: 'POST', body: '{"name": ' });
   const text = await res.text();
