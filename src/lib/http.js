@@ -42,7 +42,13 @@ export function handler(fn) {
       // PostgreSQL unique violation (e.g. duplicated e-mail)
       if (error?.code === '23505') {
         return json(
-          { error: { code: 'CONFLICT', message: 'A record with the same unique value already exists' } },
+          {
+            error: {
+              code: 'CONFLICT',
+              message: 'A record with the same unique value already exists',
+              details: uniqueViolationDetails(error),
+            },
+          },
           { status: 409 },
         );
       }
@@ -54,6 +60,16 @@ export function handler(fn) {
       );
     }
   };
+}
+
+// Names the column that caused a unique violation, so forms can show the error on
+// that field. PostgreSQL reports it as "Key (email)=(value) already exists."; only
+// the column name is used, the value is never sent back.
+export function uniqueViolationDetails(error) {
+  const column = /^Key \(([a-z_]+)\)=/.exec(error?.detail || '')?.[1];
+  if (!column) return undefined;
+  const label = column === 'email' ? 'This e-mail is' : 'This value is';
+  return { [column]: `${label} already in use` };
 }
 
 // CSRF protection for cookie-authenticated requests: state-changing requests
