@@ -1,0 +1,337 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  TaskFlow environment (QA or production): API Gateway (HTTP API) -> Application Load Balancer
+  -> Auto Scaling group of EC2 instances running the Docker Hub image -> PostgreSQL on Amazon RDS.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    AllowedValues: [qa, prod]
+    Description: qa is deployed from the qa branch, prod from the main branch.
+  DockerImage:
+    Type: String
+    Description: Docker Hub image pushed by npm run docker:push:qa|prod, e.g. <user>/taskflow:qa or <user>/taskflow:prod
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: At least two public subnets in different Availability Zones.
+  InstanceType:
+    Type: String
+    Default: t3.small
+  DesiredCapacity:
+    Type: Number
+    Default: 2
+    MinValue: 1
+    MaxValue: 4
+  DBInstanceClass:
+    Type: String
+    Default: db.t3.micro
+  DBPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 12
+    AllowedPattern: '[A-Za-z0-9]+'
+    ConstraintDescription: Letters and numbers only (it is used inside a connection URL).
+  SeedAdminPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 10
+  SeedMemberPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 10
+  WebhookSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+  SoapApiKey:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+  RealtimeTokenSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+  JamstackOrigin:
+    Type: String
+    Default: ''
+    Description: Origin allowed by CORS on /api/public/* (optional).
+  CertificateArn:
+    Type: String
+    Default: ''
+    Description: Optional ACM certificate for the load balancer (enables wss:// real-time connections).
+  WebSocketDomainName:
+    Type: String
+    Default: ''
+    Description: Domain of the certificate pointed (CNAME) to the load balancer, e.g. ws-qa.example.com.
+  KeyName:
+    Type: String
+    Default: ''
+    Description: Optional EC2 key pair for SSH to the instances (in AWS Academy it is vockey / labsuser.pem).
+  SshCidr:
+    Type: String
+    Default: ''
+    Description: Optional IP range allowed to connect by SSH (port 22), e.g. 200.10.20.30/32. Empty = SSH closed.
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  HasCertificate: !Not [!Equals [!Ref CertificateArn, '']]
+  IsProd: !Equals [!Ref EnvironmentName, prod]
+  HasKeyName: !Not [!Equals [!Ref KeyName, '']]
+  HasSshCidr: !Not [!Equals [!Ref SshCidr, '']]
+
+Resources:
+  # ---------- Security groups ----------
+  LoadBalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub taskflow-${EnvironmentName} load balancer
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub taskflow-${EnvironmentName} application instances
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3000
+          ToPort: 3000
+          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
+
+  SshIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasSshCidr
+    Properties:
+      GroupId: !Ref AppSecurityGroup
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      CidrIp: !Ref SshCidr
+
+  DatabaseSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub taskflow-${EnvironmentName} database
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref AppSecurityGroup
+
+  # ---------- Database ----------
+  DatabaseSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: !Sub taskflow-${EnvironmentName} database subnets
+      SubnetIds: !Ref SubnetIds
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DBInstanceIdentifier: !Sub taskflow-${EnvironmentName}-db
+      Engine: postgres
+      EngineVersion: '16.10'
+      DBInstanceClass: !Ref DBInstanceClass
+      AllocatedStorage: '20'
+      StorageType: gp3
+      DBName: taskflow
+      MasterUsername: taskflow
+      MasterUserPassword: !Ref DBPassword
+      DBSubnetGroupName: !Ref DatabaseSubnetGroup
+      VPCSecurityGroups: [!Ref DatabaseSecurityGroup]
+      PubliclyAccessible: false
+      StorageEncrypted: true
+      BackupRetentionPeriod: !If [IsProd, 7, 1]
+      MultiAZ: false
+      AutoMinorVersionUpgrade: true
+
+  # ---------- Load balancer ----------
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub taskflow-${EnvironmentName}-alb
+      Type: application
+      Scheme: internet-facing
+      Subnets: !Ref SubnetIds
+      SecurityGroups: [!Ref LoadBalancerSecurityGroup]
+      LoadBalancerAttributes:
+        - { Key: idle_timeout.timeout_seconds, Value: '120' }
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub taskflow-${EnvironmentName}-tg
+      VpcId: !Ref VpcId
+      Protocol: HTTP
+      Port: 3000
+      TargetType: instance
+      HealthCheckPath: /api/health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher: { HttpCode: '200' }
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - { Type: forward, TargetGroupArn: !Ref TargetGroup }
+
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Condition: HasCertificate
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      Certificates: [{ CertificateArn: !Ref CertificateArn }]
+      DefaultActions:
+        - { Type: forward, TargetGroupArn: !Ref TargetGroup }
+
+  # ---------- API Gateway (public entry point) ----------
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub taskflow-${EnvironmentName}-api
+      ProtocolType: HTTP
+      Description: Public HTTPS entry point of TaskFlow; forwards every request to the load balancer.
+
+  ProxyIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      IntegrationUri: !Sub http://${LoadBalancer.DNSName}/{proxy}
+      PayloadFormatVersion: '1.0'
+      TimeoutInMillis: 29000
+
+  RootIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      IntegrationUri: !Sub http://${LoadBalancer.DNSName}/
+      PayloadFormatVersion: '1.0'
+      TimeoutInMillis: 29000
+
+  ProxyRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: ANY /{proxy+}
+      Target: !Sub integrations/${ProxyIntegration}
+
+  RootRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: ANY /
+      Target: !Sub integrations/${RootIntegration}
+
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 200
+        ThrottlingRateLimit: 100
+
+  # ---------- Application instances ----------
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub taskflow-${EnvironmentName}-lt
+      LaunchTemplateData:
+        ImageId: !Ref LatestAmiId
+        InstanceType: !Ref InstanceType
+        KeyName: !If [HasKeyName, !Ref KeyName, !Ref 'AWS::NoValue']
+        MetadataOptions: { HttpTokens: required }
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: true
+            Groups: [!Ref AppSecurityGroup]
+        TagSpecifications:
+          - ResourceType: instance
+            Tags: [{ Key: Name, Value: !Sub 'taskflow-${EnvironmentName}' }]
+        UserData:
+          Fn::Base64: !Sub
+            - |
+              #!/bin/bash
+              set -euxo pipefail
+              dnf install -y docker
+              systemctl enable --now docker
+              cat > /etc/taskflow.env <<'ENVFILE'
+              NODE_ENV=production
+              PORT=3000
+              DATABASE_URL=postgres://taskflow:${DBPassword}@${Database.Endpoint.Address}:5432/taskflow?sslmode=no-verify
+              APP_ORIGIN=${HttpApi.ApiEndpoint}
+              SESSION_TTL_HOURS=8
+              SEED_ADMIN_EMAIL=admin@taskflow.local
+              SEED_ADMIN_PASSWORD=${SeedAdminPassword}
+              SEED_MEMBER_EMAIL=member@taskflow.local
+              SEED_MEMBER_PASSWORD=${SeedMemberPassword}
+              WEBHOOK_SECRET=${WebhookSecret}
+              SOAP_API_KEY=${SoapApiKey}
+              JAMSTACK_ORIGIN=${JamstackOrigin}
+              REALTIME_TOKEN_SECRET=${RealtimeTokenSecret}
+              WS_PUBLIC_URL=${WsUrl}
+              ENVFILE
+              chmod 600 /etc/taskflow.env
+              docker pull ${DockerImage}
+              docker run -d --name taskflow --restart always -p 3000:3000 \
+                --env-file /etc/taskflow.env ${DockerImage}
+            - WsUrl: !If
+                - HasCertificate
+                - !Sub wss://${WebSocketDomainName}/ws
+                - !Sub ws://${LoadBalancer.DNSName}/ws
+
+  AutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: Database
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 1
+        MaxBatchSize: 1
+        PauseTime: PT3M
+    Properties:
+      AutoScalingGroupName: !Sub taskflow-${EnvironmentName}-asg
+      VPCZoneIdentifier: !Ref SubnetIds
+      MinSize: '1'
+      MaxSize: '4'
+      DesiredCapacity: !Ref DesiredCapacity
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 300
+      TargetGroupARNs: [!Ref TargetGroup]
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+
+Outputs:
+  AppUrl:
+    Description: Public URL of the environment (API Gateway). Use it as the application address.
+    Value: !GetAtt HttpApi.ApiEndpoint
+  LoadBalancerUrl:
+    Description: Load balancer (used by API Gateway and by the WebSocket connection).
+    Value: !Sub http://${LoadBalancer.DNSName}
+  AutoScalingGroupName:
+    Description: Used by the CD pipeline to roll out a new image (instance refresh).
+    Value: !Ref AutoScalingGroup
+  DatabaseEndpoint:
+    Value: !GetAtt Database.Endpoint.Address

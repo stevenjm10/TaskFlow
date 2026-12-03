@@ -264,3 +264,22 @@ test('WebSocket rejects anonymous clients and notifies authenticated ones', asyn
   assert.equal((await event).payload.name, 'Realtime project');
   ws.close();
 });
+
+test('WebSocket accepts a short-lived token from /api/realtime/token', async () => {
+  const res = await call(admin, '/api/realtime/token');
+  assert.equal(res.status, 200);
+  const { token } = await res.json();
+  const wsUrl = BASE.replace('http', 'ws') + '/ws';
+  const opened = await new Promise((resolve) => {
+    const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token)}`, { headers: { Origin: BASE } });
+    ws.on('open', () => { ws.close(); resolve(true); });
+    ws.on('unexpected-response', () => resolve(false));
+  });
+  assert.equal(opened, true);
+  const forged = await new Promise((resolve) => {
+    const ws = new WebSocket(`${wsUrl}?token=1.9999999999.forged`, { headers: { Origin: BASE } });
+    ws.on('unexpected-response', (_req, r) => resolve(r.statusCode));
+    ws.on('open', () => { ws.close(); resolve('open'); });
+  });
+  assert.equal(forged, 401);
+});
