@@ -10,7 +10,7 @@ Parameters:
     Description: qa is deployed from the qa branch, prod from the main branch.
   DockerImage:
     Type: String
-    Description: Docker Hub image, e.g. docker.io/<user>/taskflow:qa or docker.io/<user>/taskflow:latest
+    Description: Docker Hub image pushed by npm run docker:push:qa|prod, e.g. <user>/taskflow:qa or <user>/taskflow:prod
   VpcId:
     Type: AWS::EC2::VPC::Id
   SubnetIds:
@@ -65,6 +65,14 @@ Parameters:
     Type: String
     Default: ''
     Description: Domain of the certificate pointed (CNAME) to the load balancer, e.g. ws-qa.example.com.
+  KeyName:
+    Type: String
+    Default: ''
+    Description: Optional EC2 key pair for SSH to the instances (in AWS Academy it is vockey / labsuser.pem).
+  SshCidr:
+    Type: String
+    Default: ''
+    Description: Optional IP range allowed to connect by SSH (port 22), e.g. 200.10.20.30/32. Empty = SSH closed.
   LatestAmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
@@ -72,6 +80,8 @@ Parameters:
 Conditions:
   HasCertificate: !Not [!Equals [!Ref CertificateArn, '']]
   IsProd: !Equals [!Ref EnvironmentName, prod]
+  HasKeyName: !Not [!Equals [!Ref KeyName, '']]
+  HasSshCidr: !Not [!Equals [!Ref SshCidr, '']]
 
 Resources:
   # ---------- Security groups ----------
@@ -94,6 +104,16 @@ Resources:
           FromPort: 3000
           ToPort: 3000
           SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
+
+  SshIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasSshCidr
+    Properties:
+      GroupId: !Ref AppSecurityGroup
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      CidrIp: !Ref SshCidr
 
   DatabaseSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -241,6 +261,7 @@ Resources:
       LaunchTemplateData:
         ImageId: !Ref LatestAmiId
         InstanceType: !Ref InstanceType
+        KeyName: !If [HasKeyName, !Ref KeyName, !Ref 'AWS::NoValue']
         MetadataOptions: { HttpTokens: required }
         NetworkInterfaces:
           - DeviceIndex: 0
@@ -259,7 +280,7 @@ Resources:
               cat > /etc/taskflow.env <<'ENVFILE'
               NODE_ENV=production
               PORT=3000
-              DATABASE_URL=postgres://taskflow:${DBPassword}@${Database.Endpoint.Address}:5432/taskflow
+              DATABASE_URL=postgres://taskflow:${DBPassword}@${Database.Endpoint.Address}:5432/taskflow?sslmode=no-verify
               APP_ORIGIN=${HttpApi.ApiEndpoint}
               SESSION_TTL_HOURS=8
               SEED_ADMIN_EMAIL=admin@taskflow.local
