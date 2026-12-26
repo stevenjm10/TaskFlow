@@ -201,6 +201,20 @@ npm run jamstack:serve       # http://localhost:4000
 
 The task form includes a **Suggest** button that proposes a priority with its reasons. It is a transparent rule-based prototype (`src/lib/ai-assistant.js`), not a machine-learning model. Limitations: it only understands English keywords, does not learn from past data, cannot judge real effort or context, and its output is only a suggestion that the user must confirm.
 
+## Design system and Storybook
+
+The reusable components live in `src/components/ui` (Button, ConfirmButton, Spinner, Badge, ErrorMessage, EmptyState, Field, Card, PageHeader, Pagination, Modal) and use the Tailwind tokens of `src/app/globals.css`. Storybook (`@storybook/nextjs-vite`) documents every component with its states (loading, disabled, error, empty) in light and dark mode.
+
+```bash
+npm run storybook         # http://localhost:6006
+npm run build-storybook   # static catalogue in storybook-static/ (also run by CI)
+```
+
+- **Dark mode**: the theme button in the Storybook toolbar adds the `dark` class to `<html>`, the same mechanism the application uses. Stories ending in `Dark` open directly in dark mode.
+- **Accessibility**: the *Accessibility* panel (axe) checks every story.
+- **Interactions**: `ConfirmButton` stories include `play` functions that test the two-step delete (confirm and cancel).
+- Stories sit next to the components (`src/components/ui/*.stories.js`); configuration is in `.storybook/`.
+
 ## Code quality, CI/CD and environments
 
 **Lint** – ESLint 9 with the official Next.js rules (`eslint-config-next`, core web vitals: React, Hooks, accessibility and import rules), configured in `eslint.config.mjs`. The command fails on any error or warning:
@@ -253,9 +267,10 @@ TaskFlow/
 ├── docker/                 # Container entrypoint (schema, seed, start)
 ├── server.mjs              # Custom Next.js server + WebSocket
 ├── db/                     # schema.sql and init (seed) script
+├── .storybook/             # Storybook configuration (design system catalogue)
 ├── src/
 │   ├── app/                # App Router pages and API route handlers
-│   ├── components/         # Design system (ui/), shell, forms
+│   ├── components/         # Design system (ui/ + *.stories.js), shell, forms
 │   ├── lib/                # db, sessions, validation, data access, GraphQL, SOAP, webhook
 │   └── store/              # Zustand global store
 ├── grpc/                   # gRPC demo (proto, server, client)
