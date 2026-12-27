@@ -4,7 +4,7 @@ Project management web application built with **Next.js (App Router)** and **Rea
 
 Teams create projects, split them into tasks, assign people, follow their status and receive real-time notifications.
 
-**Team:** Joel Paredes · Jhon Avila · Julian Paredes · Steven Morales
+**Team:** Joel Paredes · Jhon Avila · Julian Guevara · Steven Morales
 
 ## Features
 
@@ -41,7 +41,7 @@ npm install
 cp .env.example .env
 
 # 3. Start PostgreSQL
-docker compose up -d
+docker compose up -d db
 
 # 4. Create the schema and the initial data (admin and member users)
 npm run db:init
@@ -116,6 +116,12 @@ A server only needs to pull and run the image:
 ```bash
 docker pull <docker-hub-user>/taskflow:qa
 ```
+
+## Prototypes
+
+The wireframes of the main screens, on desktop and mobile, are in [`docs/prototypes/wireframes.svg`](docs/prototypes/wireframes.svg). They were drawn at the end of the project from the delivered screens.
+
+The clickable prototype, on desktop and mobile, is in [Figma](https://www.figma.com/design/AC1NnIaHTXhipCG6b6c3AG).
 
 ## Pages and rendering strategies
 
@@ -195,7 +201,7 @@ npm run jamstack:serve       # http://localhost:4000
 | Information protection | Secrets in `.env` (never committed), password hashes never returned, members get minimal user data |
 | Error handling | Central `handler()` returns clean JSON; internal errors are logged with a request id only |
 | Browser/API | Origin check against CSRF, CORS only for the Jamstack origin, security headers, signed webhook |
-| Dependencies | `npm audit` reviewed (0 known vulnerabilities at delivery) |
+| Dependencies | `npm audit --omit=dev`: 0 known vulnerabilities in the production dependencies (2 moderate ones in Storybook, a development tool, on December 27, 2026) |
 
 ## Assistant (AI-assisted interface)
 
