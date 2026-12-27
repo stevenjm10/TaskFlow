@@ -4,12 +4,19 @@
 import PublicHeader from '@/components/PublicHeader';
 import { getProjectsSummary } from '@/lib/data';
 import { Badge, Card } from '@/components/ui';
+import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 
 export const revalidate = 30;
 export const metadata = { title: 'Project status report' };
 
+// Docker images are built without a database (each environment has its own),
+// so during that build the page is prerendered empty; the first ISR regeneration
+// at runtime replaces it with real data.
+const buildWithoutDatabase =
+  process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD && !process.env.DATABASE_URL;
+
 export default async function ReportsPage() {
-  const projects = await getProjectsSummary();
+  const projects = buildWithoutDatabase ? [] : await getProjectsSummary();
   const generatedAt = new Date().toISOString();
   const totals = projects.reduce(
     (acc, p) => ({ tasks: acc.tasks + p.total_tasks, done: acc.done + p.done_tasks }),
@@ -24,6 +31,11 @@ export default async function ReportsPage() {
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
           Public summary of progress. {totals.done} of {totals.tasks} tasks completed.
         </p>
+        {buildWithoutDatabase && (
+          <p role="status" className="mt-4 text-sm text-slate-600 dark:text-slate-400">
+            The report is being generated. Reload the page in a few seconds.
+          </p>
+        )}
         <Card className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <caption className="sr-only">Progress by project</caption>

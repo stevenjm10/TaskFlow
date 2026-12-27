@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import next from 'next';
 import { WebSocketServer } from 'ws';
 import { getUserBySessionToken, readTokenFromCookieHeader } from './src/lib/session.js';
+import { getUserByRealtimeToken } from './src/lib/realtime-token.js';
 import { subscribe } from './src/lib/events.js';
 
 const port = Number(process.env.PORT || 3000);
@@ -28,12 +29,19 @@ const server = createServer((req, res) => handle(req, res));
 const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
 
 server.on('upgrade', async (req, socket, head) => {
-  const { pathname } = new URL(req.url, `http://${req.headers.host}`);
+  const { pathname, searchParams } = new URL(req.url, `http://${req.headers.host}`);
   if (pathname !== '/ws') return upgradeNext(req, socket, head); // Next.js dev (HMR) sockets
 
   const allowedOrigin = process.env.APP_ORIGIN;
   const originOk = !allowedOrigin || req.headers.origin === allowedOrigin;
-  const user = originOk ? await getUserBySessionToken(readTokenFromCookieHeader(req.headers.cookie)) : null;
+  let user = null;
+  if (originOk) {
+    // 1) short-lived token (works across domains, e.g. API Gateway + load balancer)
+    // 2) session cookie (same domain, local environment)
+    user = searchParams.has('token')
+      ? await getUserByRealtimeToken(searchParams.get('token'))
+      : await getUserBySessionToken(readTokenFromCookieHeader(req.headers.cookie));
+  }
   if (!user) {
     socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
     socket.destroy();

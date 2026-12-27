@@ -24,6 +24,10 @@ export async function api(path, { method = 'GET', body } = {}) {
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 401 && typeof window !== 'undefined' && !path.startsWith('/api/auth/login')) {
+      // This helper is not a component, so useRouter() is not available here. A full page
+      // load is intended: it also drops the in-memory state of the expired session
+      // (TanStack Query cache, notifications).
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.href = '/login?expired=1';
     }
     const message = data?.error?.message || `Request failed (${response.status})`;

@@ -149,6 +149,20 @@ test('invalid input is rejected by the server with field details', async () => {
   assert.ok(error.details.name && error.details.status);
 });
 
+test('a duplicated e-mail returns 409 with the error on the email field', async () => {
+  const email = process.env.SEED_MEMBER_EMAIL;
+  const res = await call(admin, '/api/users', {
+    method: 'POST',
+    body: { name: 'Duplicated Person', email, role: 'member', password: 'TestPass1234' },
+  });
+  assert.equal(res.status, 409);
+  const text = await res.text();
+  const { error } = JSON.parse(text);
+  assert.equal(error.code, 'CONFLICT');
+  assert.ok(error.details?.email, 'details.email lets the form show the error on the field');
+  assert.ok(!text.includes(email), 'the duplicated value is not sent back');
+});
+
 test('malformed JSON and unknown ids return controlled errors without stack traces', async () => {
   const res = await call(admin, '/api/projects', { method: 'POST', body: '{"name": ' });
   const text = await res.text();
@@ -263,4 +277,23 @@ test('WebSocket rejects anonymous clients and notifies authenticated ones', asyn
   created.projects.push(p.id);
   assert.equal((await event).payload.name, 'Realtime project');
   ws.close();
+});
+
+test('WebSocket accepts a short-lived token from /api/realtime/token', async () => {
+  const res = await call(admin, '/api/realtime/token');
+  assert.equal(res.status, 200);
+  const { token } = await res.json();
+  const wsUrl = BASE.replace('http', 'ws') + '/ws';
+  const opened = await new Promise((resolve) => {
+    const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token)}`, { headers: { Origin: BASE } });
+    ws.on('open', () => { ws.close(); resolve(true); });
+    ws.on('unexpected-response', () => resolve(false));
+  });
+  assert.equal(opened, true);
+  const forged = await new Promise((resolve) => {
+    const ws = new WebSocket(`${wsUrl}?token=1.9999999999.forged`, { headers: { Origin: BASE } });
+    ws.on('unexpected-response', (_req, r) => resolve(r.statusCode));
+    ws.on('open', () => { ws.close(); resolve('open'); });
+  });
+  assert.equal(forged, 401);
 });
