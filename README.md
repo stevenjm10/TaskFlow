@@ -121,6 +121,8 @@ docker pull <docker-hub-user>/taskflow:qa
 
 The wireframes of the main screens, on desktop and mobile, are in [`docs/prototypes/wireframes.svg`](docs/prototypes/wireframes.svg). They were drawn at the end of the project from the delivered screens.
 
+The clickable prototype, on desktop and mobile, is in [Figma](https://www.figma.com/design/AC1NnIaHTXhipCG6b6c3AG).
+
 ## Pages and rendering strategies
 
 | Route | Strategy | Where / when it is generated |
